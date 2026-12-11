@@ -376,6 +376,25 @@
     /* Desktop expands across the page with a little side padding; mobile goes full-width. */
     @media(max-width:991px){ .game-main{ max-width:none; padding-left:10px; padding-right:10px; } }
 </style>
+<!-- TBI: hide Mediavine CIPA notice for California visitors (added 2026-12-10; same block as the main site's Ghost header) -->
+<script>
+(function () {
+  function handle() {
+    var el = document.getElementById('mv-cipa-banner');
+    if (!el) return;
+    obs.disconnect();
+    try {
+      var g = window.$adManagementConfig.web.model.geoLoc;
+      if (g && g.country_code === 'US' && g.state === 'CA') {
+        el.style.setProperty('display', 'none', 'important');
+      }
+    } catch (e) {}
+  }
+  var obs = new MutationObserver(handle);
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+  handle();
+})();
+</script>
 <!-- Mediavine universal ad script -->
 <script type="text/javascript" async="async" data-noptimize="1" data-cfasync="false" src="//scripts.mediavine.com/tags/the-bold-italic.js"></script>
 </head>
