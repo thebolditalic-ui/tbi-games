@@ -367,6 +367,25 @@
     .xw-boot{ min-height:360px; display:flex; align-items:center; justify-content:center; color:#8a7f6b; font-family:'DM Sans',system-ui,sans-serif; font-size:13px; }
     #xw-clues-below{ max-width:600px; margin:16px auto 44px; padding:0 6px; box-sizing:border-box; }
 </style>
+<!-- TBI: hide Mediavine CIPA notice for California visitors (added 2026-12-10; same block as the main site's Ghost header) -->
+<script>
+(function () {
+  function handle() {
+    var el = document.getElementById('mv-cipa-banner');
+    if (!el) return;
+    obs.disconnect();
+    try {
+      var g = window.$adManagementConfig.web.model.geoLoc;
+      if (g && g.country_code === 'US' && g.state === 'CA') {
+        el.style.setProperty('display', 'none', 'important');
+      }
+    } catch (e) {}
+  }
+  var obs = new MutationObserver(handle);
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+  handle();
+})();
+</script>
 <!-- Mediavine universal ad script -->
 <script type="text/javascript" async="async" data-noptimize="1" data-cfasync="false" src="//scripts.mediavine.com/tags/the-bold-italic.js"></script>
 </head>
