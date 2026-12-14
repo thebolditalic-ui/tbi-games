@@ -3,6 +3,22 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- This page's one true address, for Google. The Los Angeles version (the same page under /la/)
+     names this address too, so the two are never counted as duplicates. -->
+<link rel="canonical" href="https://games.thebolditalic.com/trolley_problem/">
+<script>
+/* Los Angeles edition (2026-12-14). This same file is also served under /la/ (see vercel.json).
+   Opened there, the page marks itself here, before anything is drawn, and the script after the
+   header swaps in the Los Angeles logo, backdrop and menu. Opened anywhere else, nothing happens. */
+(function () {
+  var p = location.pathname;
+  if (p !== '/la' && p.indexOf('/la/') !== 0) return;
+  /* A game address without its closing slash would look for the game's files in the wrong folder. */
+  var last = p.slice(p.lastIndexOf('/') + 1);
+  if (p !== '/la' && last && last.indexOf('.') === -1) { location.replace(p + '/' + location.search + location.hash); return; }
+  document.documentElement.className += ' tbi-la';
+})();
+</script>
 <title>The San Francisco Trolley Problem &mdash; The Bold Italic</title>
 <meta name="description" content="A San Francisco voting game from The Bold Italic. Two beloved city icons, one runaway cable car, and you decide who the city keeps.">
 <meta property="og:type" content="website">
@@ -424,6 +440,18 @@
 </script>
 <!-- Mediavine universal ad script -->
 <script type="text/javascript" async="async" data-noptimize="1" data-cfasync="false" src="//scripts.mediavine.com/tags/the-bold-italic.js"></script>
+<style>
+    /* ---- Los Angeles edition: only applies when the page is opened under /la/ ----
+       Until the script after the header has swapped the pictures, the SF logo and backdrop are
+       kept out of sight so they never flash. The other rules are the same ones the Los Angeles
+       events page uses to match thebolditalic.com/la (backdrop crop, logo hover glide). */
+    html.tbi-la:not(.tbi-la-on) .site-header .logo img,
+    html.tbi-la:not(.tbi-la-on) nav.mobile-main-nav .logo img,
+    html.tbi-la:not(.tbi-la-on) .body-background img.fullwidth { visibility: hidden; }
+    html.tbi-la .body-background.tbi-edition-cover img.fullwidth { aspect-ratio: 2000 / 463; height: auto; object-fit: cover; object-position: center top; }
+    html.tbi-la .site-header .logo a { -webkit-transition: all 300ms ease; transition: all 300ms ease; }
+    html.tbi-la .site-header .logo a img { -webkit-backface-visibility: hidden; backface-visibility: hidden; -webkit-transition: all 300ms ease; transition: all 300ms ease; }
+  </style>
 </head>
 <body>
 <script>if (window.self !== window.top) document.body.classList.add('embedded');</script>
@@ -498,6 +526,59 @@
       </div>
     </div>
   </header>
+<script>
+/* Los Angeles edition: runs only when the page was opened under /la/ (the check is in <head>).
+   Swaps the header to the Los Angeles one, the same as events.thebolditalic.com/la, and keeps
+   links between games inside /la/ so a Los Angeles reader is not sent back to the SF header.
+   To change where a Los Angeles menu item goes, edit MENU below (in all four game pages). */
+(function () {
+  var root = document.documentElement;
+  if (!/(^| )tbi-la( |$)/.test(root.className)) return;
+  var WWW = 'https://www.thebolditalic.com', GAMES = 'https://games.thebolditalic.com';
+  var LOGO = 'https://storage.ghost.io/c/3b/f8/3bf8c529-c75f-4ce0-92fe-8f0c4cd2f092/content/images/2026/12/TheBoldItalic_LA_matched_v2.png';
+  var COVER = 'https://storage.ghost.io/c/3b/f8/3bf8c529-c75f-4ce0-92fe-8f0c4cd2f092/content/images/2026/12/LAcropped.png';
+  /* menu item: [Los Angeles link, new label (optional), new class (optional)] */
+  var MENU = {
+    'nav-i-sf': [WWW + '/tag/i-love-los-angeles/', 'I \u2764\uFE0F LA', 'nav-i-la'],
+    'nav-going-out': ['https://events.thebolditalic.com/la/'],
+    'nav-food-drink': [WWW + '/la-food-and-drink/'],
+    'nav-lgbtq': [WWW + '/la-lgbtq/'],
+    'nav-games': [GAMES + '/la/'],
+    'nav-maps': [WWW + '/la-maps/'],
+    'nav-get-our-newsletter': [WWW + '/#/portal/signup']
+  };
+  function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
+  try {
+    each('.site-header .logo a, nav.mobile-main-nav .logo a', function (a) { a.href = WWW + '/la/'; });
+    each('.site-header .logo img, nav.mobile-main-nav .logo img', function (i) { i.src = LOGO; });
+    each('.body-background', function (d) { d.className += ' tbi-edition-cover'; });
+    each('.body-background img.fullwidth', function (i) { i.src = COVER; });
+    Object.keys(MENU).forEach(function (cls) {
+      var to = MENU[cls];
+      each('li.' + cls + ' > a', function (a) {
+        a.href = to[0];
+        if (to[1]) a.textContent = to[1];
+        if (to[2]) a.parentNode.className = a.parentNode.className.replace(cls, to[2]);
+      });
+    });
+  } catch (e) {}
+  root.className += ' tbi-la-on';   /* pictures are swapped (or the swap failed): show the header either way */
+
+  /* Links to other pages of the games site stay in the Los Angeles version. */
+  function keepLink(a) {
+    var h = a.getAttribute('href') || '';
+    if (h === GAMES) h = '/'; else if (h.indexOf(GAMES + '/') === 0) h = h.slice(GAMES.length);
+    if (h.charAt(0) === '/' && h.charAt(1) !== '/' && h !== '/la' && h.indexOf('/la/') !== 0) a.setAttribute('href', '/la' + h);
+  }
+  function keepAll() { each('a[href]', keepLink); }
+  keepAll();
+  document.addEventListener('DOMContentLoaded', keepAll);
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (a) keepLink(a);
+  }, true);
+})();
+</script>
 
   <main class="game-main">
     <a class="game-back" href="/">&larr; All games</a>
