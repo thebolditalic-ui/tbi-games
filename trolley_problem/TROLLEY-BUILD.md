@@ -12,7 +12,8 @@
   - **`thebolditalic-ui/tbi-games`** → `games.thebolditalic.com` (the game).
   - **`thebolditalic-ui/tbi-events-frontend`** → `admin.thebolditalic.com` (the round builder + stats).
 - The game is **one big static HTML file** (`game.html` for the hub, `embed.html` for the banner iframe). No build step. All JS is inline.
-- New matchups are uploaded by the user in the admin **round builder** (`/trolley-rounds`) → land in the Supabase table `trolley_pipeline` as `status='ready'`. **Claude's job** is to "ship" them: optimize the SVGs, write the death captions, generate a `rounds/batchN.js` bundle, wire it in, deploy, and flip the rows to `status='shipped'`.
+- New matchups are uploaded by the user in the admin **round builder** (`/trolley-rounds`) → land in the Supabase table `trolley_pipeline` as `status='ready'`. **Claude's job** is to "ship" them: optimize the SVGs, write the death captions, generate a `rounds/batchN.js` bundle, rebuild `rounds/all.js` with `tools/bundle-rounds.js`, deploy, and flip the rows to `status='shipped'`.
+- The game loads **one file** for every round past the original 10: `rounds/all.js`. The banner embed only fetches it after a reader's first choice (§5).
 - Every matchup can be **toggled on/off** from the admin; the game reads the on/off state live from an anon view and drops disabled matchups from its pool.
 - To deploy: commit + push with the GitHub PAT in the connections runbook. **`git add` any NEW file** (a new `batchN.js`), because `git commit -a` won't stage it.
 
@@ -44,7 +45,9 @@ Auth for pushing: a `github_pat_…` token lives in `TBI-CONNECTIONS-RUNBOOK.md`
 - **`index.html`** — the public landing page at `/trolley_problem/`. It's a thin wrapper that `<iframe>`s `game.html?v=…` (cache-busted). Title card, share chrome, etc. live here.
 - **`game.html`** (~337 KB) — the **hub game**. Music ON (`CONFIG.MUSIC_URL` points at the Supabase mp3). Has a title card. Tracks a `view` on load + a `play` on interaction.
 - **`embed.html`** (~337 KB) — the **banner-embed variant**. Byte-for-byte the same game logic, but: music OFF (`MUSIC_URL:""` so the mp3 is never fetched), no title card (auto-starts on the first matchup), trimmed chrome, and a stricter play tracker. This is what gets iframed into thebolditalic.com articles by the banner system.
-- **`rounds/batch1.js`, `batch2.js`, `batch3.js`** — round bundles Claude ships (see §7). Each sets `window.__TROLLEY_BATCH = {...}`.
+- **`rounds/batch1.js` to `batch4.js`**: the round batches Claude ships (see §7). Each sets `window.__TROLLEY_BATCH = {...}`. These are the source files. The game no longer loads them directly.
+- **`rounds/all.js`**: GENERATED from every `batch*.js` (number order) by `tools/bundle-rounds.js`. The one file the game loads for the extra rounds. It leaves `window.__TROLLEY_BATCHES = [batch1, batch2, ...]`. Never edit it by hand.
+- **`tools/bundle-rounds.js`**: rebuilds `rounds/all.js` and proves it hands the game exactly what the batch files do (functions included). `--check` exits 1 if `all.js` is missing or out of date.
 
 `game.html` and `embed.html` share ~99% of their code. **When you change game mechanics, apply the edit to BOTH files** (they are not DRY — this is intentional so each is a self-contained static file). Diff them if unsure; the differences are only music/title/tracker.
 
@@ -66,7 +69,7 @@ const PROFILES = { tag: { e:"🕶️", t:"Profile Title", b:"blurb" }, ... }
 - **`DEATHS[slug]`**: `word` = the impact star-burst word; `color` = its background; `shake` = screen-shake intensity 0–1; `after` = the caption shown after the smash (the joke); `run(f,d,api)` = the bespoke destruction animation (optional — falls back to `DEATHS._default.run` on throw).
 - **`MATCHUPS`** entries are 2-slug arrays. Shipped (pipeline) matchups also carry a **non-index `.pid` property** = the `trolley_pipeline.id`, used for on/off filtering (see §6). It's a property on the array, NOT a third element, because the game does `shuffle(order[idx])` on the pair and a third element would get shuffled into a card slot. `.pid` survives `.slice()`/`shuffle` at the outer level but is dropped by the inner pair `shuffle` (which only makes a throwaway copy).
 
-The **original 10 matchups** are hard-coded inline in the file. The next 16 (batch1/2/3) are merged in at runtime from the bundles (see §5).
+The **original 10 matchups** are hard-coded inline in the file. The next 17 (batch1 to batch4) live in `rounds/all.js` and are merged in at runtime (see §5).
 
 ---
 
@@ -75,7 +78,8 @@ The **original 10 matchups** are hard-coded inline in the file. The next 16 (bat
 One round = one matchup = two choices. The player saves one; the trolley flattens the other. The sequence and the timings that produce the feel:
 
 ```
-startGame()          → loads batches, builds the shuffled POOL, sets the 20-round run, shows round 1
+startGame()          → hub: loads rounds/all.js, builds the shuffled POOL, shows round 1
+                       embed: starts on the original 10 at once; all.js loads on the first choice (§5)
 renderRound()        → draws the two .choice cards ("💛 SAVE THIS")
 choose(saved,doomed) → the cinematic: rescue rises, trolley rolls in
 runTrolley(onHit)    → rAF physics: approach → FREEZE at center → exit; calls onHit() at impact
@@ -113,24 +117,38 @@ Inside `runTrolley`, the trolley eases toward center; a **slow-zone** scales the
 
 ---
 
-## 5. How the pool is assembled + batch loading
+## 5. How the pool is assembled + round loading
 
-`startGame()` (in both files):
+**Since 16 Dec 2026, every round past the original 10 ships in ONE file, `rounds/all.js`**, built from `rounds/batch*.js` by `tools/bundle-rounds.js` (§2, §7). Why: the embed rides in the story banner on thebolditalic.com, so every file it fetches is a Vercel CDN request on every story view. The old code loaded the four batch files as soon as the banner appeared, so each story view cost 5 requests (about 65% of the games site's CDN requests, which share the Hobby plan's 1M/30-day allowance with the events site). Now a story view costs 1 (`embed.html`), and a reader who plays adds 1 more.
+
+Shared code (both files):
+
+- `loadRounds()` adds one `<script src="rounds/all.js">` and resolves with `window.__TROLLEY_BATCHES` (one entry per batch). It caches the promise, and clears it on failure so a later call can retry.
+- `mergeRounds(list)` merges each batch into ITEMS / DEATHS / PROFILES / MATCHUPS (each pair gets `.pid` from the batch's third element), sets `batchesLoaded`, and returns the new pairs.
+- `ensureBatches(timeoutMs)` = `loadRounds()` raced against a timeout, then `mergeRounds()`.
+
+**Hub (`game.html`), when the player presses Start:**
 
 ```
-await ensureBatches(4000)                       // load rounds/batch*.js, merge into ITEMS/DEATHS/PROFILES/MATCHUPS
+await ensureBatches(6000)                       // one request: rounds/all.js; plays just the originals if it times out
 MATCHUPS.forEach(tag inline originals with .pid via ORIG_PIDS)
 DIS = await fetchDisabled(1500)                 // which pipeline ids are switched OFF (anon read of trolley_pool)
 pool = MATCHUPS.filter(m => m.pid==null || !DIS[m.pid])   // drop disabled; inline items w/o pid always stay
 POOL = shuffle(pool)
-order = POOL.slice(0, Math.min(20, POOL.length))          // a random 20-of-N per play
+order = POOL.slice(0, POOL.length)              // every enabled matchup, in random order
 ```
 
-- **`EXTRA_BATCHES = ['rounds/batch1.js','rounds/batch2.js','rounds/batch3.js']`** — add each new bundle here.
-- **Bundles load SEQUENTIALLY** (a `for … await loadBatch()` loop inside a timeout race). This is deliberate: `loadBatch` reads a single shared `window.__TROLLEY_BATCH` global, and loading in parallel (`Promise.all`) races — batch1's payload can get overwritten. Sequential = safe. The `ensureBatches(4000)` timeout is a graceful fallback: if the network is slow, it plays with whatever loaded (down to just the inline originals) rather than hanging.
-- **`order = POOL.slice(0, min(20, POOL.length))`** = the game auto-loads up to **20 random pairings**. When the enabled pool is ≤20 it plays them all; when it's bigger, each play is a fresh random 20. "Keep going" (`keepGoing()`) reveals the next slice if any remain.
+**Embed (`embed.html`), which starts by itself on load:**
 
-If you add a **batch4+**: append its file to `EXTRA_BATCHES` in both files, keep it sequential, and consider bumping the `ensureBatches(…)` timeout if the total payload grows (batch1 alone is ~175 KB gzipped).
+- `startGame()` does NOT wait for the extra rounds. It plays the enabled originals, so round 1 is always one of the original 10.
+- A capture-phase click listener on `.choice` / `.choice-both` calls `moreRounds()` on the reader's first choice. It loads `rounds/all.js` once, merges it, drops switched-off ones (`DISABLED`, saved from `fetchDisabled` at start), and shuffles the new rounds into the rounds not shown yet (`order.slice(idx+1)`). Rounds already shown stay put.
+- The HUD reads "Round N" until the total is known, then "Round N / T" (`#roundOf` wrapper, `setRoundTotal()`).
+- If the file fails to load, the game carries on with the originals, shows that total, and the next choice tries again.
+- Play Again (`startGame()` again) uses the whole pool once the rounds are in.
+
+`keepGoing()` / `moreAvail()` still exist, but `order` is the whole pool, so "Keep going" only appears if that changes.
+
+**Never point the game back at the separate batch files.** In the embed that's one more CDN request per batch on every story view.
 
 ---
 
@@ -162,13 +180,13 @@ When the user says "I added N to the pipeline," they mean N rows are sitting in 
 
 4. **Assign slugs, tags, deaths, captions.** Pick short unique slugs (not colliding with existing 52). Pick a `tag` that already has a PROFILE. Write each item's death config (`word/color/shake/sfx/emojis/bcolors/after/remains`) in the voice. Build a generator like `outputs/gen_batchN.py` (copy `gen_batch2.py`): it has a `POS` map (pos→slugs), `PID` map (pos→pipeline id), `LAB` (labels), and `M` (the death dict). It emits `rounds/batchN.js` with `matchups:[["a","b",<pid>], …]` and `profiles:{}` (empty when all tags already exist), plus a `caps` list for the caption backfill.
 
-5. **Wire it in.** Add `'rounds/batchN.js'` to `EXTRA_BATCHES` in **both** `embed.html` and `game.html`.
+5. **Rebuild the bundle.** `node trolley_problem/tools/bundle-rounds.js` rewrites `rounds/all.js` from every `batch*.js` (number order) and checks it. No change to `embed.html` or `game.html` is needed.
 
-6. **Deploy.** `git add trolley_problem/rounds/batchN.js` (NEW file — `commit -a` skips it), commit, push with the PAT.
+6. **Deploy.** `node trolley_problem/tools/bundle-rounds.js --check` (fails if `all.js` is stale), then `git add trolley_problem/rounds/batchN.js trolley_problem/rounds/all.js` (the batch is a NEW file, `commit -a` skips it), commit, push with the PAT.
 
 7. **Persist + flip status.** For each row: `UPDATE trolley_pipeline SET a_death=…, b_death=…, a_slug=…, b_slug=…, status='shipped' WHERE id=…`. (Writing `a_slug`/`b_slug` keeps the **stats page** correct — it joins `trolley_votes` by slug.)
 
-8. **Verify live** (see §10): the game page loads, `MATCHUPS.length` grew by N, the new pair + `.pid` are present, `DEATHS[slug].run` is a function.
+8. **Verify live** (see §10): the game page loads, `MATCHUPS.length` grew by N, the new pair + `.pid` are present, `DEATHS[slug].run` is a function. On `game.html` check after pressing Start. On `embed.html` the extra rounds only arrive after a choice, so check `MATCHUPS` after one (and remember a real choice casts a real vote).
 
 Single vs multiple rounds is identical — the builder lets the user save 1, up to 5, or up to 10 at a time; you ship however many are `status='ready'`.
 
@@ -208,6 +226,8 @@ Project `scawgrjcjgcmvsimvash`. Anon key is baked into the game (`CONFIG.SUPABAS
 
 **Play/vote logging cost:** a non-engaging pageview makes **zero** Supabase calls (music off in the embed, no on-load view write in the embed, only a cheap `trolley_pool` read at start). Writes scale with engagement, not pageviews. Keep it that way.
 
+**Vercel cost:** a non-engaging story view is ONE Vercel CDN request (`embed.html`). The extra rounds load only after a real choice (§5). Keep it that way too.
+
 ---
 
 ## 10. Two surfaces: standalone game vs banner iframe
@@ -240,14 +260,14 @@ The game rides the **banner system** so it can appear inside articles next to a 
 ## 12. Special mechanics already built
 
 - **"OK, run them both over."** — on the Tech Bros vs SF Republican round only, `renderRound` adds a red `.choice-both` button (`bothOpt` flag). Click → `chooseBoth()` lines both items up on the street and `runTrolleyLine()` drives the trolley across, smacking one then the other (staggered `smack(0)`@660 ms, `smack(1)`@1590 ms), drops "NO SURVIVORS", neither saved (`voteP=null`; `renderVote` guarded against a null `curSaved`). To add more "both/neither" specials, generalize `bothOpt`.
-- **Sequential batch load + `ensureBatches` timeout** — see §5.
+- **One-file round load, held back in the embed until the first choice**: see §5.
 - **Originals registered in the pipeline** so they're toggleable — see §6.
 
 ---
 
 ## 13. Gotchas checklist
 
-- `git add` a NEW `batchN.js` before committing (`-a` won't stage new files).
+- After adding or editing a `batchN.js`, run `tools/bundle-rounds.js` and commit `rounds/all.js` too. `git add` a NEW `batchN.js` (`-a` won't stage new files).
 - Apply mechanic edits to **both** `game.html` and `embed.html`.
 - Every new `tag` needs a `PROFILES` entry.
 - `.pid` is a **property on the pair array**, not a third element (the pair gets `shuffle`d).
@@ -255,4 +275,4 @@ The game rides the **banner system** so it can appear inside articles next to a 
 - No em dashes in any player-facing copy or captions.
 - Write `a_slug`/`b_slug` when shipping so the stats page can join.
 - Verify the game by loading the page directly; you can't verify the banner render under automation (hidden-tab rAF).
-- Load-order/timeout: bundles are sequential on purpose (shared global race).
+- The game loads only `rounds/all.js`, and the embed only after a first choice. Don't add per-batch loads back (each one costs a CDN request per story view).

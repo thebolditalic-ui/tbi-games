@@ -744,11 +744,14 @@ function shuffle(a){ a=a.slice(); for(let i=a.length-1;i>0;i--){ const j=Math.fl
 $("idleCar").innerHTML = CABLE_CAR;
 /* single sound button is always visible */
 
-/* ---------- EXTRA ROUNDS: loaded when the game starts, then shuffled in with the original 10 so the order is fully random ---------- */
-var EXTRA_BATCHES=['rounds/batch1.js','rounds/batch2.js','rounds/batch3.js','rounds/batch4.js'], batchesLoaded=false, POOL=[];
+/* ---------- EXTRA ROUNDS ----------
+   Every round past the original 10 ships in ONE file, rounds/all.js, built from rounds/batch*.js by
+   tools/bundle-rounds.js. One file means one CDN request however many batches exist (TROLLEY-BUILD.md section 5). */
+var ROUNDS_URL='rounds/all.js', batchesLoaded=false, roundsP=null, POOL=[];
 function moreAvail(){ return POOL.length > order.length; }
-function loadBatch(url){ return new Promise(function(res){ window.__TROLLEY_BATCH=null; var s=document.createElement('script'); s.src=url; s.onload=function(){ var b=window.__TROLLEY_BATCH; window.__TROLLEY_BATCH=null; res(b); }; s.onerror=function(){ res(null); }; document.head.appendChild(s); }); }
-async function ensureBatches(timeoutMs){ if(batchesLoaded) return; var all=(async function(){ var out=[]; for(var i=0;i<EXTRA_BATCHES.length;i++){ out.push(await loadBatch(EXTRA_BATCHES[i])); } return out; })(); var timed=new Promise(function(r){ setTimeout(function(){ r('t'); }, timeoutMs||2500); }); var res=await Promise.race([all,timed]); if(res!=='t'){ res.forEach(function(b){ if(!b) return; Object.assign(ITEMS,b.items||{}); Object.assign(DEATHS,b.deaths||{}); if(b.profiles) Object.assign(PROFILES,b.profiles); (b.matchups||[]).forEach(function(m){ var pr=[m[0],m[1]]; if(m[2]!=null) pr.pid=m[2]; MATCHUPS.push(pr); }); }); batchesLoaded=true; } }
+function loadRounds(){ if(roundsP) return roundsP; roundsP=new Promise(function(res){ window.__TROLLEY_BATCHES=null; var s=document.createElement('script'); s.src=ROUNDS_URL; s.onload=function(){ var list=window.__TROLLEY_BATCHES; window.__TROLLEY_BATCHES=null; res(Array.isArray(list)?list:null); }; s.onerror=function(){ res(null); }; document.head.appendChild(s); }).then(function(list){ if(!list) roundsP=null; return list; }); return roundsP; }
+function mergeRounds(list){ var added=[]; if(batchesLoaded||!list) return added; list.forEach(function(b){ if(!b) return; Object.assign(ITEMS,b.items||{}); Object.assign(DEATHS,b.deaths||{}); if(b.profiles) Object.assign(PROFILES,b.profiles); (b.matchups||[]).forEach(function(m){ var pr=[m[0],m[1]]; if(m[2]!=null) pr.pid=m[2]; MATCHUPS.push(pr); added.push(pr); }); }); batchesLoaded=true; return added; }
+async function ensureBatches(timeoutMs){ if(batchesLoaded) return; var timed=new Promise(function(r){ setTimeout(function(){ r('t'); }, timeoutMs||2500); }); var res=await Promise.race([loadRounds(),timed]); if(res!=='t') mergeRounds(res); }
 function keepGoing(){ order=order.concat(POOL.slice(order.length, order.length+(CONFIG.ROUNDS||10))); var rt=$("roundTot"); if(rt) rt.textContent=order.length; advance(); }
 
 var ORIG_PIDS={"breadbowl|paintedladies":12,"goldengate|transamerica":13,"karl|sunny":14,"burrito|crab":15,"dolores|oceanbeach":16,"bart|muni":17,"coit|lombard":18,"sealion|giants":19,"baytobreakers|sfpride":20,"fortunecookie|ghirardelli":21};

@@ -312,7 +312,7 @@
     <!-- GAME -->
     <section id="game" class="view">
       <div class="hud">
-        <span class="rnd">Round <b id="roundNo">1</b> / <span id="roundTot">9</span></span>
+        <span class="rnd">Round <b id="roundNo">1</b><span id="roundOf" style="display:none"> / <span id="roundTot">9</span></span></span>
         <span id="scoreNo" style="display:none">0</span>
       </div>
       <div id="gameBody"></div>
@@ -753,11 +753,14 @@ function shuffle(a){ a=a.slice(); for(let i=a.length-1;i>0;i--){ const j=Math.fl
 $("idleCar").innerHTML = CABLE_CAR;
 /* single sound button is always visible */
 
-/* ---------- EXTRA ROUNDS: loaded when the game starts, then shuffled in with the original 10 so the order is fully random ---------- */
-var EXTRA_BATCHES=['rounds/batch1.js','rounds/batch2.js','rounds/batch3.js','rounds/batch4.js'], batchesLoaded=false, POOL=[];
+/* ---------- EXTRA ROUNDS ----------
+   Every round past the original 10 ships in ONE file, rounds/all.js, built from rounds/batch*.js by
+   tools/bundle-rounds.js. One file means one CDN request however many batches exist (TROLLEY-BUILD.md section 5). */
+var ROUNDS_URL='rounds/all.js', batchesLoaded=false, roundsP=null, POOL=[];
 function moreAvail(){ return POOL.length > order.length; }
-function loadBatch(url){ return new Promise(function(res){ window.__TROLLEY_BATCH=null; var s=document.createElement('script'); s.src=url; s.onload=function(){ var b=window.__TROLLEY_BATCH; window.__TROLLEY_BATCH=null; res(b); }; s.onerror=function(){ res(null); }; document.head.appendChild(s); }); }
-async function ensureBatches(timeoutMs){ if(batchesLoaded) return; var all=(async function(){ var out=[]; for(var i=0;i<EXTRA_BATCHES.length;i++){ out.push(await loadBatch(EXTRA_BATCHES[i])); } return out; })(); var timed=new Promise(function(r){ setTimeout(function(){ r('t'); }, timeoutMs||2500); }); var res=await Promise.race([all,timed]); if(res!=='t'){ res.forEach(function(b){ if(!b) return; Object.assign(ITEMS,b.items||{}); Object.assign(DEATHS,b.deaths||{}); if(b.profiles) Object.assign(PROFILES,b.profiles); (b.matchups||[]).forEach(function(m){ var pr=[m[0],m[1]]; if(m[2]!=null) pr.pid=m[2]; MATCHUPS.push(pr); }); }); batchesLoaded=true; } }
+function loadRounds(){ if(roundsP) return roundsP; roundsP=new Promise(function(res){ window.__TROLLEY_BATCHES=null; var s=document.createElement('script'); s.src=ROUNDS_URL; s.onload=function(){ var list=window.__TROLLEY_BATCHES; window.__TROLLEY_BATCHES=null; res(Array.isArray(list)?list:null); }; s.onerror=function(){ res(null); }; document.head.appendChild(s); }).then(function(list){ if(!list) roundsP=null; return list; }); return roundsP; }
+function mergeRounds(list){ var added=[]; if(batchesLoaded||!list) return added; list.forEach(function(b){ if(!b) return; Object.assign(ITEMS,b.items||{}); Object.assign(DEATHS,b.deaths||{}); if(b.profiles) Object.assign(PROFILES,b.profiles); (b.matchups||[]).forEach(function(m){ var pr=[m[0],m[1]]; if(m[2]!=null) pr.pid=m[2]; MATCHUPS.push(pr); added.push(pr); }); }); batchesLoaded=true; return added; }
+async function ensureBatches(timeoutMs){ if(batchesLoaded) return; var timed=new Promise(function(r){ setTimeout(function(){ r('t'); }, timeoutMs||2500); }); var res=await Promise.race([loadRounds(),timed]); if(res!=='t') mergeRounds(res); }
 function keepGoing(){ order=order.concat(POOL.slice(order.length, order.length+(CONFIG.ROUNDS||10))); var rt=$("roundTot"); if(rt) rt.textContent=order.length; advance(); }
 
 var ORIG_PIDS={"breadbowl|paintedladies":12,"goldengate|transamerica":13,"karl|sunny":14,"burrito|crab":15,"dolores|oceanbeach":16,"bart|muni":17,"coit|lombard":18,"sealion|giants":19,"baytobreakers|sfpride":20,"fortunecookie|ghirardelli":21};
@@ -771,16 +774,34 @@ async function fetchDisabled(timeoutMs){
     var rows=await r.json(); var d={}; (rows||[]).forEach(function(x){ if(!x) return; if(x.enabled===false && x.id!=null) d[x.id]=1; if(x.a_slug) OUTCOMES[x.a_slug]={word:x.a_word||"",road:x.a_road||"",after:x.a_death||""}; if(x.b_slug) OUTCOMES[x.b_slug]={word:x.b_word||"",road:x.b_road||"",after:x.b_death||""}; }); return d;
   }catch(e){ return {}; }
 }
+/* EMBED: this banner sits on every story and most readers never play, so the game opens on the original 10
+   and fetches rounds/all.js only after the reader's first choice (one Vercel request per story view, not two).
+   The new rounds are shuffled into the rounds not played yet, and "/ N" appears once the total is known. */
+var DISABLED={}, roundsBusy=false, roundsFailed=false;
+function setRoundTotal(){ var rt=$("roundTot"), of=$("roundOf"); if(rt) rt.textContent=order.length; if(of) of.style.display=(batchesLoaded||roundsFailed)?"":"none"; }
+function moreRounds(){
+  if(batchesLoaded||roundsBusy) return; roundsBusy=true;
+  loadRounds().then(function(list){
+    roundsBusy=false;
+    if(!list){ roundsFailed=true; setRoundTotal(); return; }   // the next choice tries again
+    var fresh=mergeRounds(list).filter(function(m){ return m.pid==null || !DISABLED[m.pid]; });
+    var cut=Math.min(idx+1, order.length);                      // keep the rounds already shown
+    order=order.slice(0,cut).concat(shuffle(order.slice(cut).concat(fresh)));
+    POOL=order.slice();
+    setRoundTotal();
+  });
+}
+document.addEventListener('click', function(e){ var t=e.target; if(t && t.closest && t.closest('.choice, .choice-both')) moreRounds(); }, true);
+
 async function startGame(){
   initAudio(); maybeStartMusic();
-  await ensureBatches(6000);
   MATCHUPS.forEach(function(m){ var k=m[0]+"|"+m[1]; if(m.pid==null && ORIG_PIDS[k]!=null) m.pid=ORIG_PIDS[k]; });
-  var DIS = await fetchDisabled(1500);
+  var DIS = await fetchDisabled(1500); DISABLED = DIS;
   var pool = MATCHUPS.filter(function(m){ return m.pid==null || !DIS[m.pid]; });
   POOL = shuffle(pool.length ? pool : MATCHUPS);
   order = POOL.slice(0, POOL.length);
   idx=0; score=0; saved=[]; lost=[]; agree=0; liveRounds=0;
-  $("roundTot").textContent = order.length;
+  setRoundTotal();
   show("game");
   renderRound();
 }
