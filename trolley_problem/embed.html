@@ -778,7 +778,7 @@ async function fetchDisabled(timeoutMs){
    and fetches rounds/all.js only after the reader's first choice (one Vercel request per story view, not two).
    The new rounds are shuffled into the rounds not played yet, and "/ N" appears once the total is known. */
 var DISABLED={}, roundsBusy=false, roundsFailed=false;
-function setRoundTotal(){ var rt=$("roundTot"), of=$("roundOf"); if(rt) rt.textContent=order.length; if(of) of.style.display=(batchesLoaded||roundsFailed)?"":"none"; }
+function setRoundTotal(){ var rt=$("roundTot"), of=$("roundOf"); if(rt) rt.textContent=order.length; if(of) of.style.display=(batchesLoaded||roundsFailed)?"":"none"; fitRound(); }
 function moreRounds(){
   if(batchesLoaded||roundsBusy) return; roundsBusy=true;
   loadRounds().then(function(list){
@@ -834,7 +834,42 @@ function renderRound(){
     btn.addEventListener("click",()=>choose(btn.dataset.id, btn.dataset.other));
   });
   if(bothOpt){ var bb=$("bothBtn"); if(bb) bb.addEventListener("click",()=>chooseBoth(a,b)); }
+  fitRound(); setTimeout(fitRound, 400);   // again once the view's 0.35s fade-in (an 8px slide) has settled
 }
+
+/* EMBED: keep the headline clear of the round counter (top left) and the sound button (top right).
+   On tablet-sized banners the headline wraps to two lines, and tall art (the ice cream cones, the towers)
+   makes a round taller than the frame, so the centered layout pushed the headline up under them.
+   Rounds that already clear them are left exactly as they are. Otherwise the round is pinned just
+   below them, and if it then runs off the bottom, the tallest art shrinks by WIDTH: height limits on
+   these viewBox-only SVGs break in iOS Safari (see TROLLEY-BUILD.md section 8). Measuring the real
+   layout matters because the font is the reader's own system font, so the wrap differs by device. */
+function fitRound(){
+  var body=$("gameBody"), choose=body&&body.querySelector('.choose'), prompt=choose&&choose.querySelector('.prompt');
+  if(!prompt) return;
+  var svgs=[].slice.call(choose.querySelectorAll('.choice .art svg'));
+  choose.style.justifyContent=''; choose.style.paddingTop=''; svgs.forEach(function(s){ s.style.maxWidth=''; });
+  var blockers=[document.querySelector('.hud .rnd'), $("soundBtn")].filter(Boolean).map(function(e){ var r=e.getBoundingClientRect(); return {left:r.left-4, top:r.top-4, right:r.right+4, bottom:r.bottom+4}; });   // 4px breathing room (the button's shadow hangs 4px below it)
+  if(!blockers.length) return;
+  var range=document.createRange(); range.selectNodeContents(prompt);
+  var lines=[].slice.call(range.getClientRects());
+  var clash=lines.some(function(l){ return blockers.some(function(b){ return l.left<b.right && b.left<l.right && l.top<b.bottom && b.top<l.bottom; }); });
+  if(!clash) return;
+  var safe=Math.max.apply(null, blockers.map(function(b){ return b.bottom; }))+2, box=body.getBoundingClientRect();
+  choose.style.justifyContent='flex-start';
+  choose.style.paddingTop=Math.max(0, Math.ceil(safe-box.top))+'px';
+  var parts=[].slice.call(choose.querySelectorAll('.choice, .choice .nm, .choice .save, .choice-both'));
+  for(var pass=0; pass<4; pass++){
+    var over=Math.max.apply(null, parts.map(function(e){ return e.getBoundingClientRect().bottom; }))-box.bottom;
+    if(over<=0) break;
+    var hs=svgs.map(function(s){ return s.getBoundingClientRect().height; });
+    var target=Math.max(70, Math.max.apply(null, hs)-over-2);
+    svgs.forEach(function(s,i){ if(hs[i]>target){ var w=s.getBoundingClientRect().width; s.style.maxWidth=Math.max(30, Math.floor(w*target/hs[i]))+'px'; } });
+  }
+}
+var fitTimer=null;
+window.addEventListener('resize', function(){ clearTimeout(fitTimer); fitTimer=setTimeout(fitRound, 80); });
+if(document.fonts && document.fonts.ready) document.fonts.ready.then(function(){ fitRound(); });
 
 function choose(savedId, doomedId){
   if(busy) return; busy=true;
